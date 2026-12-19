@@ -1,9 +1,4 @@
 # -*- coding: utf-8 -*-
-"""
-STC Bot Host - Render + GitHub Ready Web Hosting Platform (Single File)
-Fixed: JavaScript popup moved outside Python f-string so SyntaxError never happens.
-"""
-
 import atexit
 from datetime import datetime, timedelta
 from functools import wraps
@@ -31,27 +26,19 @@ from flask import (
     url_for,
 )
 
-# ======================== CONFIGURATION ========================
 APP_NAME = "STC BOT HOST"
-PORT = int(os.environ.get("PORT", 8080))
+PORT = int(os.environ.get("PORT", 10000))
 SECRET_KEY = os.environ.get("FLASK_SECRET_KEY", "stc-super-secret-change-this-2026")
-
-# Admin Panel Password (Access via /admin)
 ADMIN_PASSWORD = os.environ.get("ADMIN_PASSWORD", "admin12345")
-
-# Currency Conversion Rate
 USDT_BDT_RATE = float(os.environ.get("USDT_BDT_RATE", "120.0"))
 
-# Binance Pay Integration Config
 BINANCE_API_KEY = os.environ.get("BINANCE_API_KEY", "")
 BINANCE_SECRET_KEY = os.environ.get("BINANCE_SECRET_KEY", "")
 BINANCE_PAY_ID = os.environ.get("BINANCE_PAY_ID", "1073988500")
 
-# Support / Branding Links
 OWNER_CONTACT = os.environ.get("OWNER_CONTACT", "https://t.me/ownerstcsakib")
 UPDATE_CHANNEL = os.environ.get("UPDATE_CHANNEL", "https://t.me/stccommunitymain")
 
-# Directories & Database
 BASE_DIR = os.path.abspath(os.path.dirname(__file__))
 UPLOAD_BOTS_DIR = os.path.join(BASE_DIR, "upload_bots")
 DATA_DIR = os.path.join(BASE_DIR, "inf")
@@ -73,7 +60,6 @@ SUSPICIOUS_EXTENSIONS = [
 ]
 
 
-# ======================== DATABASE SETUP ========================
 def init_db():
     global _DB_INITIALIZED
     if _DB_INITIALIZED:
@@ -81,15 +67,10 @@ def init_db():
     with DB_LOCK:
         if _DB_INITIALIZED:
             return
-        conn = sqlite3.connect(DATABASE_PATH, timeout=30, check_same_thread=False)
+        conn = sqlite3.connect(DATABASE_PATH, timeout=15, check_same_thread=False)
         c = conn.cursor()
-        c.execute("PRAGMA journal_mode=WAL;")
-        c.execute(
-            """CREATE TABLE IF NOT EXISTS users (
-                user_id TEXT PRIMARY KEY,
-                created_at TEXT
-            )"""
-        )
+        c.execute("PRAGMA journal_mode=DELETE;")
+        c.execute("CREATE TABLE IF NOT EXISTS users (user_id TEXT PRIMARY KEY, created_at TEXT)")
         c.execute(
             """CREATE TABLE IF NOT EXISTS plans (
                 plan_id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -133,19 +114,16 @@ def init_db():
                 used_at TEXT
             )"""
         )
-
         c.execute("SELECT COUNT(*) FROM plans")
         if c.fetchone()[0] == 0:
-            default_plans = [
-                ("Starter", 2, "200 BDT", 30, "Host up to 2 Python/JS bots with 24/7 uptime"),
-                ("Pro", 5, "500 BDT", 30, "Host up to 5 bots + auto requirements.txt install"),
-                ("VIP Unlimited", 15, "10 USDT", 30, "Host up to 15 bots + priority support"),
-            ]
             c.executemany(
                 "INSERT INTO plans (name, file_limit, price, duration, description) VALUES (?, ?, ?, ?, ?)",
-                default_plans,
+                [
+                    ("Starter", 2, "200 BDT", 30, "Host up to 2 Python/JS bots"),
+                    ("Pro", 5, "500 BDT", 30, "Host up to 5 bots + pip install"),
+                    ("VIP Unlimited", 15, "10 USDT", 30, "Host up to 15 bots + priority support"),
+                ],
             )
-
         conn.commit()
         conn.close()
         _DB_INITIALIZED = True
@@ -153,26 +131,27 @@ def init_db():
 
 def get_db():
     init_db()
-    conn = sqlite3.connect(DATABASE_PATH, timeout=30, check_same_thread=False)
+    conn = sqlite3.connect(DATABASE_PATH, timeout=15, check_same_thread=False)
     conn.row_factory = sqlite3.Row
     return conn
 
 
-# ======================== USER ID (NO LOGIN) ========================
 def get_current_user_id():
     uid = request.cookies.get("stc_uid") or session.get("stc_uid")
     if not uid or not re.match(r"^U[A-F0-9]{8}$", str(uid)):
         uid = "U" + uuid.uuid4().hex[:8].upper()
     session["stc_uid"] = uid
-
-    with DB_LOCK:
-        conn = get_db()
-        conn.execute(
-            "INSERT OR IGNORE INTO users (user_id, created_at) VALUES (?, ?)",
-            (uid, datetime.now().isoformat()),
-        )
-        conn.commit()
-        conn.close()
+    try:
+        with DB_LOCK:
+            conn = get_db()
+            conn.execute(
+                "INSERT OR IGNORE INTO users (user_id, created_at) VALUES (?, ?)",
+                (uid, datetime.now().isoformat()),
+            )
+            conn.commit()
+            conn.close()
+    except Exception:
+        pass
     return uid
 
 
@@ -190,7 +169,6 @@ def attach_user_cookie(resp, uid):
     return resp
 
 
-# ======================== HELPERS ========================
 def parse_price_to_usdt(price_str):
     price_clean = str(price_str).upper().strip()
     numbers = re.findall(r"[-+]?\d*\.\d+|\d+", price_clean)
@@ -206,8 +184,7 @@ def parse_price_to_usdt(price_str):
 
 def check_binance_payment(pay_order_id):
     if not BINANCE_API_KEY or not BINANCE_SECRET_KEY:
-        return False, 0.0, "Binance API Key/Secret Environment Variable এ সেট করা নেই।"
-
+        return False, 0.0, "Binance API Key/Secret সেট করা নেই।"
     endpoint = "https://api.binance.com/sapi/v1/pay/transactions"
     timestamp = int(time.time() * 1000)
     query_string = f"timestamp={timestamp}"
@@ -216,24 +193,24 @@ def check_binance_payment(pay_order_id):
         query_string.encode("utf-8"),
         hashlib.sha256,
     ).hexdigest()
-    url = f"{endpoint}?{query_string}&signature={signature}"
-    headers = {"X-MBX-APIKEY": BINANCE_API_KEY}
-
     try:
-        res = requests.get(url, headers=headers, timeout=12)
+        res = requests.get(
+            f"{endpoint}?{query_string}&signature={signature}",
+            headers={"X-MBX-APIKEY": BINANCE_API_KEY},
+            timeout=10,
+        )
         if res.status_code == 200:
             data = res.json()
-            transactions = data.get("data", []) if isinstance(data, dict) else data
-            for item in transactions:
-                order_id_str = str(item.get("orderId", "") or item.get("transactionId", ""))
-                if order_id_str.strip() == str(pay_order_id).strip():
-                    amount = float(item.get("amount", 0.0))
-                    currency = item.get("currency", "USDT")
-                    return True, amount, f"{amount} {currency}"
-            return False, 0.0, "এই Order/Transaction ID টি Binance Pay হিস্টোরিতে পাওয়া যায়নি।"
-        return False, 0.0, f"Binance API Error ({res.status_code})।"
+            txs = data.get("data", []) if isinstance(data, dict) else data
+            for item in txs:
+                oid = str(item.get("orderId", "") or item.get("transactionId", ""))
+                if oid.strip() == str(pay_order_id).strip():
+                    amt = float(item.get("amount", 0.0))
+                    return True, amt, f"{amt} {item.get('currency', 'USDT')}"
+            return False, 0.0, "Order ID পাওয়া যায়নি।"
+        return False, 0.0, f"Binance API Error ({res.status_code})"
     except Exception as e:
-        return False, 0.0, f"Connection Error: {str(e)}"
+        return False, 0.0, str(e)
 
 
 def get_user_folder(user_id):
@@ -243,12 +220,12 @@ def get_user_folder(user_id):
 
 
 def get_user_subscription(user_id):
-    conn = get_db()
-    row = conn.execute("SELECT * FROM subscriptions WHERE user_id=?", (user_id,)).fetchone()
-    conn.close()
-    if not row:
-        return None
     try:
+        conn = get_db()
+        row = conn.execute("SELECT * FROM subscriptions WHERE user_id=?", (user_id,)).fetchone()
+        conn.close()
+        if not row:
+            return None
         exp = datetime.fromisoformat(row["expiry"])
         if exp > datetime.now():
             return {
@@ -270,7 +247,7 @@ def is_bot_running(user_id, file_name):
             proc = psutil.Process(info["process"].pid)
             if proc.is_running() and proc.status() != psutil.STATUS_ZOMBIE:
                 return True
-        except psutil.NoSuchProcess:
+        except Exception:
             pass
         bot_scripts.pop(key, None)
     return False
@@ -298,54 +275,34 @@ def stop_bot_process(user_id, file_name):
 
 def start_bot_process(user_id, file_name, file_type):
     if is_bot_running(user_id, file_name):
-        return False, "Script is already running."
-    user_folder = get_user_folder(user_id)
-    script_path = os.path.join(user_folder, file_name)
+        return False, "Already running."
+    script_path = os.path.join(get_user_folder(user_id), file_name)
     if not os.path.exists(script_path):
         return False, "File not found."
-
-    if file_type == "js":
-        node_check = subprocess.run(["which", "node"], capture_output=True, text=True)
-        if node_check.returncode != 0:
-            return False, "Node.js is not installed on this Render container."
-
-    log_path = os.path.join(user_folder, f"{os.path.splitext(file_name)[0]}.log")
+    if file_type == "js" and subprocess.run(["which", "node"], capture_output=True).returncode != 0:
+        return False, "Node.js not available."
+    log_path = os.path.join(get_user_folder(user_id), f"{os.path.splitext(file_name)[0]}.log")
     log_file = open(log_path, "w", encoding="utf-8", errors="ignore")
-
     cmd = ["node", script_path] if file_type == "js" else [sys.executable, script_path]
     try:
-        proc = subprocess.Popen(
-            cmd,
-            cwd=user_folder,
-            stdout=log_file,
-            stderr=log_file,
-            stdin=subprocess.PIPE,
-        )
-        key = f"{user_id}_{file_name}"
-        bot_scripts[key] = {
-            "process": proc,
-            "log_file": log_file,
-            "start_time": datetime.now(),
-            "file_type": file_type,
-        }
-        return True, f"Started successfully (PID: {proc.pid})"
+        proc = subprocess.Popen(cmd, cwd=get_user_folder(user_id), stdout=log_file, stderr=log_file)
+        bot_scripts[f"{user_id}_{file_name}"] = {"process": proc, "log_file": log_file}
+        return True, f"Started (PID: {proc.pid})"
     except Exception as e:
         log_file.close()
-        return False, f"Failed to start: {str(e)}"
+        return False, str(e)
 
 
 def safe_filename(name):
-    name = os.path.basename(name)
-    return re.sub(r"[^a-zA-Z0-9._-]", "_", name)
+    return re.sub(r"[^a-zA-Z0-9._-]", "_", os.path.basename(name))
 
 
 def is_safe_upload(content, filename):
     lower = filename.lower()
     if any(lower.endswith(ext) for ext in SUSPICIOUS_EXTENSIONS):
-        return False, "Suspicious executable file extension blocked."
-    for sig in MALWARE_SIGNATURES:
-        if content.startswith(sig):
-            return False, "Binary/executable signature detected."
+        return False, "Blocked extension."
+    if any(content.startswith(sig) for sig in MALWARE_SIGNATURES):
+        return False, "Binary signature blocked."
     return True, "OK"
 
 
@@ -358,209 +315,100 @@ def admin_required(f):
     return wrapper
 
 
-# ======================== HTML TEMPLATES ========================
 BASE_STYLE = """
 <style>
-  :root {
-    --bg: #0b1020; --card: #131b31; --card2: #18223d; --border: #263357;
-    --text: #e8eefc; --muted: #93a4c9; --primary: #4f8cff;
-    --success: #22c55e; --danger: #ef4444; --warning: #f59e0b;
-  }
-  * { box-sizing: border-box; margin: 0; padding: 0; font-family: 'Segoe UI', system-ui, sans-serif; }
-  body { background: var(--bg); color: var(--text); min-height: 100vh; }
-  a { color: var(--primary); text-decoration: none; }
-  .nav {
-    display: flex; justify-content: space-between; align-items: center;
-    padding: 14px 24px; background: var(--card); border-bottom: 1px solid var(--border);
-    flex-wrap: wrap; gap: 10px;
-  }
-  .brand { font-size: 1.25rem; font-weight: 700; color: #fff; }
-  .brand span { color: var(--primary); }
-  .nav-links { display: flex; gap: 14px; align-items: center; flex-wrap: wrap; }
-  .nav-links a { color: var(--muted); font-size: .95rem; padding: 6px 10px; border-radius: 8px; }
-  .nav-links a:hover { color: #fff; background: var(--card2); }
-  .container { max-width: 1120px; margin: 28px auto; padding: 0 18px; }
-  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 18px; }
-  .card { background: var(--card); border: 1px solid var(--border); border-radius: 14px; padding: 20px; margin-bottom: 18px; }
-  .card h2, .card h3 { margin-bottom: 12px; }
-  .stat-val { font-size: 1.7rem; font-weight: 700; color: #fff; margin-top: 6px; }
-  .muted { color: var(--muted); font-size: .9rem; }
-  .btn {
-    display: inline-block; padding: 9px 16px; border-radius: 8px; border: none;
-    cursor: pointer; font-weight: 600; font-size: .9rem; color: #fff; background: var(--primary);
-  }
-  .btn:hover { opacity: .9; }
-  .btn-success { background: var(--success); }
-  .btn-danger { background: var(--danger); }
-  .btn-warning { background: var(--warning); color: #111; }
-  .btn-sm { padding: 6px 11px; font-size: .82rem; }
-  input {
-    width: 100%; padding: 10px 12px; border-radius: 8px; border: 1px solid var(--border);
-    background: #0d1428; color: var(--text); margin-top: 6px; margin-bottom: 14px;
-  }
-  label { font-size: .88rem; color: var(--muted); }
-  table { width: 100%; border-collapse: collapse; margin-top: 10px; }
-  th, td { text-align: left; padding: 10px 8px; border-bottom: 1px solid var(--border); font-size: .9rem; }
-  th { color: var(--muted); font-weight: 600; }
-  .badge { padding: 4px 9px; border-radius: 99px; font-size: .78rem; font-weight: 600; }
-  .badge-ok { background: rgba(34,197,94,.2); color: #4ade80; }
-  .badge-err { background: rgba(239,68,68,.2); color: #f87171; }
-  .badge-warn { background: rgba(245,158,11,.2); color: #fbbf24; }
-  .flash { padding: 12px 16px; border-radius: 10px; margin-bottom: 16px; font-size: .92rem; }
-  .flash-success { background: rgba(34,197,94,.18); border: 1px solid #22c55e; color: #bbf7d0; }
-  .flash-danger { background: rgba(239,68,68,.18); border: 1px solid #ef4444; color: #fecaca; }
-  .flash-warning { background: rgba(245,158,11,.18); border: 1px solid #f59e0b; color: #fde68a; }
-  pre { background: #070b16; border: 1px solid var(--border); border-radius: 10px; padding: 14px; overflow-x: auto; font-size: .84rem; color: #cbd5e1; max-height: 460px; }
-  .auth-box { max-width: 460px; margin: 36px auto; }
-  .tg-modal-backdrop {
-    position: fixed; inset: 0; background: rgba(3, 7, 18, 0.78);
-    display: none; align-items: center; justify-content: center; z-index: 9999; padding: 16px;
-  }
-  .tg-modal-backdrop.show { display: flex; }
-  .tg-modal {
-    background: var(--card); border: 1px solid var(--border); border-radius: 16px;
-    max-width: 420px; width: 100%; padding: 24px; text-align: center;
-    box-shadow: 0 20px 50px rgba(0,0,0,0.55);
-  }
-  .tg-modal h3 { font-size: 1.25rem; margin-bottom: 10px; color: #fff; }
-  .tg-modal p { color: var(--muted); font-size: .92rem; line-height: 1.55; margin-bottom: 18px; }
-  .tg-modal-actions { display: flex; flex-direction: column; gap: 10px; }
+  body { background:#0b1020; color:#e8eefc; font-family:system-ui,sans-serif; margin:0; }
+  .nav { display:flex; justify-content:space-between; padding:14px 20px; background:#131b31; border-bottom:1px solid #263357; flex-wrap:wrap; gap:8px; }
+  .nav a { color:#93a4c9; text-decoration:none; margin-right:10px; }
+  .container { max-width:1050px; margin:24px auto; padding:0 16px; }
+  .card { background:#131b31; border:1px solid #263357; border-radius:12px; padding:18px; margin-bottom:16px; }
+  .btn { display:inline-block; padding:8px 14px; border-radius:8px; background:#4f8cff; color:#fff; text-decoration:none; border:0; cursor:pointer; }
+  .btn-ok { background:#22c55e; } .btn-err { background:#ef4444; } .btn-warn { background:#f59e0b; color:#111; }
+  input { width:100%; padding:10px; border-radius:8px; border:1px solid #263357; background:#0d1428; color:#fff; margin:6px 0 12px; }
+  table { width:100%; border-collapse:collapse; } th,td { padding:8px; border-bottom:1px solid #263357; text-align:left; }
+  .flash { padding:10px 14px; border-radius:8px; background:#1e293b; margin-bottom:12px; }
 </style>
 """
 
-POPUP_BLOCK = """
-  <div id="tgJoinModal" class="tg-modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="tgModalTitle">
-    <div class="tg-modal">
-      <h3 id="tgModalTitle">Join Our Telegram Channel</h3>
-      <p>নতুন আপডেট, সাপোর্ট এবং অফার পেতে আমাদের অফিশিয়াল Telegram চ্যানেলে জয়েন করুন।</p>
-      <div class="tg-modal-actions">
-        <a href="{{ UPDATE_CHANNEL }}" target="_blank" rel="noopener noreferrer" class="btn btn-success" onclick="dismissTgModal()">Join Telegram Channel</a>
-        <button type="button" class="btn btn-warning" onclick="dismissTgModal()">Continue to Website</button>
-      </div>
-    </div>
+POPUP_HTML = """
+<div id="tgModal" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,.75);align-items:center;justify-content:center;z-index:999;">
+  <div style="background:#131b31;border:1px solid #263357;border-radius:14px;padding:22px;max-width:380px;text-align:center;">
+    <h3>Join Telegram Channel</h3>
+    <p style="color:#93a4c9;">আপডেট ও সাপোর্টের জন্য আমাদের চ্যানেলে জয়েন করুন।</p>
+    <a class="btn btn-ok" href="{{ UPDATE_CHANNEL }}" target="_blank" onclick="closeTg()">Join Channel</a>
+    <button class="btn btn-warn" type="button" onclick="closeTg()">Continue</button>
   </div>
-  <script>
-    (function () {
-      var key = "stc_tg_popup_seen_v1";
-      function showModal() {
-        var el = document.getElementById("tgJoinModal");
-        if (el) el.classList.add("show");
-      }
-      window.dismissTgModal = function () {
-        try { localStorage.setItem(key, "1"); } catch (e) {}
-        var el = document.getElementById("tgJoinModal");
-        if (el) el.classList.remove("show");
-      };
-      try {
-        if (!localStorage.getItem(key)) {
-          window.addEventListener("DOMContentLoaded", showModal);
-        }
-      } catch (e) {
-        window.addEventListener("DOMContentLoaded", showModal);
-      }
-    })();
-  </script>
+</div>
+<script>
+(function(){
+  var k="stc_tg_seen_v1";
+  window.closeTg=function(){ try{localStorage.setItem(k,"1");}catch(e){} var m=document.getElementById("tgModal"); if(m)m.style.display="none"; };
+  try{ if(!localStorage.getItem(k)){ document.getElementById("tgModal").style.display="flex"; } }catch(e){}
+})();
+</script>
 """
 
 
-def render_page(body_html, uid=None, title=APP_NAME):
-    uid_badge = f'<span class="badge badge-warn">ID: {uid}</span>' if uid else ""
-    nav_links = (
-        f'<a href="{url_for("dashboard")}">Dashboard</a>'
-        f'<a href="{url_for("plans_page")}">Plans</a>'
-        f'<a href="{url_for("admin_panel")}">Admin</a>'
-        f'{uid_badge}'
-    )
-    template = (
-        "<!DOCTYPE html><html lang='en'><head><meta charset='UTF-8'>"
-        "<meta name='viewport' content='width=device-width, initial-scale=1.0'>"
+def render_page(body, uid=None, title=APP_NAME):
+    uid_txt = f"ID: {uid}" if uid else ""
+    tpl = (
+        "<!doctype html><html><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'>"
         f"<title>{title}</title>{BASE_STYLE}</head><body>"
-        f"<div class='nav'><a href='{url_for('dashboard')}' class='brand'>STC <span>BOT HOST</span></a>"
-        f"<div class='nav-links'>{nav_links}</div></div>"
-        "<div class='container'>"
-        "{% with messages = get_flashed_messages(with_categories=true) %}"
-        "{% if messages %}{% for category, msg in messages %}"
-        "<div class='flash flash-{{ category }}'>{{ msg }}</div>"
-        "{% endfor %}{% endif %}{% endwith %}"
-        f"{body_html}</div>{POPUP_BLOCK}</body></html>"
+        f"<div class='nav'><b>STC BOT HOST</b><div><a href='{url_for('dashboard')}'>Dashboard</a>"
+        f"<a href='{url_for('plans_page')}'>Plans</a><a href='{url_for('admin_panel')}'>Admin</a><span>{uid_txt}</span></div></div>"
+        "<div class='container'>{% for cat,msg in get_flashed_messages(with_categories=true) %}<div class='flash'>{{ msg }}</div>{% endfor %}"
+        f"{body}</div>{POPUP_HTML}</body></html>"
     )
-    html = render_template_string(template, UPDATE_CHANNEL=UPDATE_CHANNEL)
-    resp = make_response(html)
+    resp = make_response(render_template_string(tpl, UPDATE_CHANNEL=UPDATE_CHANNEL))
     if uid:
         attach_user_cookie(resp, uid)
     return resp
 
 
-# ======================== HEALTH CHECK ========================
 @app.route("/health")
 def health():
     return jsonify({"status": "ok", "service": APP_NAME}), 200
 
 
-# ======================== USER ROUTES (NO LOGIN) ========================
 @app.route("/")
 @app.route("/dashboard")
 def dashboard():
     uid = get_current_user_id()
     sub = get_user_subscription(uid)
-
-    conn = get_db()
-    files = conn.execute(
-        "SELECT file_name, file_type, uploaded_at FROM user_files WHERE user_id=? ORDER BY uploaded_at DESC",
-        (uid,),
-    ).fetchall()
-    conn.close()
-
-    file_limit = sub["file_limit"] if sub else 0
-    plan_label = f"{sub['plan_name']} ({sub['days_left']}d left)" if sub else "No Active Plan"
+    files = []
+    try:
+        conn = get_db()
+        files = conn.execute(
+            "SELECT file_name, file_type FROM user_files WHERE user_id=? ORDER BY uploaded_at DESC",
+            (uid,),
+        ).fetchall()
+        conn.close()
+    except Exception:
+        pass
 
     rows = ""
     for f in files:
         fn, ft = f["file_name"], f["file_type"]
         if ft == "txt":
-            status = '<span class="badge badge-warn">Config</span>'
-            actions = (
-                f'<a href="{url_for("install_req", file_name=fn)}" class="btn btn-warning btn-sm">Install pip</a> '
-                f'<a href="{url_for("delete_file", file_name=fn)}" class="btn btn-danger btn-sm">Delete</a>'
-            )
+            act = f"<a class='btn btn-warn' href='{url_for('install_req', file_name=fn)}'>Install pip</a> <a class='btn btn-err' href='{url_for('delete_file', file_name=fn)}'>Delete</a>"
+            st = "Config"
         else:
-            running = is_bot_running(uid, fn)
-            status = '<span class="badge badge-ok">Running</span>' if running else '<span class="badge badge-err">Stopped</span>'
-            toggle_btn = (
-                f'<a href="{url_for("stop_file", file_name=fn)}" class="btn btn-danger btn-sm">Stop</a>'
-                if running
-                else f'<a href="{url_for("start_file", file_name=fn)}" class="btn btn-success btn-sm">Start</a>'
-            )
-            actions = (
-                f'{toggle_btn} '
-                f'<a href="{url_for("view_logs", file_name=fn)}" class="btn btn-sm">Logs</a> '
-                f'<a href="{url_for("delete_file", file_name=fn)}" class="btn btn-danger btn-sm">Delete</a>'
-            )
-        rows += f"<tr><td><b>{fn}</b></td><td>{ft.upper()}</td><td>{status}</td><td>{actions}</td></tr>"
+            run = is_bot_running(uid, fn)
+            st = "Running" if run else "Stopped"
+            btn = f"<a class='btn btn-err' href='{url_for('stop_file', file_name=fn)}'>Stop</a>" if run else f"<a class='btn btn-ok' href='{url_for('start_file', file_name=fn)}'>Start</a>"
+            act = f"{btn} <a class='btn' href='{url_for('view_logs', file_name=fn)}'>Logs</a> <a class='btn btn-err' href='{url_for('delete_file', file_name=fn)}'>Delete</a>"
+        rows += f"<tr><td>{fn}</td><td>{ft}</td><td>{st}</td><td>{act}</td></tr>"
 
-    buy_btn = "" if sub else f'<a href="{url_for("plans_page")}" class="btn btn-sm" style="margin-top:8px;">Buy a Plan</a>'
+    plan_txt = f"{sub['plan_name']} ({sub['days_left']}d)" if sub else "No Active Plan"
     body = (
-        f'<div class="grid">'
-        f'<div class="card"><div class="muted">Your Auto ID (No Login Needed)</div>'
-        f'<div class="stat-val" style="font-size:1.4rem; color:#fbbf24;">{uid}</div>'
-        f'<p class="muted" style="margin-top:4px;">এই আইডিটি আপনার ব্রাউজারে সেভ থাকে।</p></div>'
-        f'<div class="card"><div class="muted">Active Plan</div>'
-        f'<div class="stat-val" style="font-size:1.3rem;">{plan_label}</div>{buy_btn}</div>'
-        f'<div class="card"><div class="muted">Hosted Files</div>'
-        f'<div class="stat-val">{len(files)} / {file_limit}</div></div>'
-        f'<div class="card"><div class="muted">Support</div><div style="margin-top:12px;">'
-        f'<a href="{OWNER_CONTACT}" target="_blank" class="btn btn-sm">Owner</a> '
-        f'<a href="{UPDATE_CHANNEL}" target="_blank" class="btn btn-warning btn-sm">Channel</a></div></div></div>'
-        f'<div class="card"><h3>Upload Bot File (.py / .js / requirements.txt)</h3>'
-        f'<form method="POST" action="{url_for("upload_file")}" enctype="multipart/form-data">'
-        f'<input type="file" name="file" accept=".py,.js,.txt" required>'
-        f'<button type="submit" class="btn btn-success">Upload File</button></form>'
-        f'<p class="muted" style="margin-top:6px;">Tip: <code>requirements.txt</code> আপলোড করে <b>Install pip</b> চাপুন।</p></div>'
-        f'<div class="card"><h3>Your Hosted Files</h3><table><thead><tr>'
-        f'<th>File Name</th><th>Type</th><th>Status</th><th>Actions</th></tr></thead><tbody>'
-        f'{rows or "<tr><td colspan=4 class=muted>No files uploaded yet.</td></tr>"}</tbody></table></div>'
+        f"<div class='card'><b>Your ID:</b> {uid} | <b>Plan:</b> {plan_txt} | "
+        f"<a href='{OWNER_CONTACT}' target='_blank'>Owner</a> | <a href='{UPDATE_CHANNEL}' target='_blank'>Channel</a></div>"
+        f"<div class='card'><h3>Upload (.py / .js / requirements.txt)</h3>"
+        f"<form method='POST' action='{url_for('upload_file')}' enctype='multipart/form-data'>"
+        f"<input type='file' name='file' accept='.py,.js,.txt' required><button class='btn btn-ok' type='submit'>Upload</button></form></div>"
+        f"<div class='card'><h3>Files</h3><table><tr><th>Name</th><th>Type</th><th>Status</th><th>Action</th></tr>{rows or '<tr><td colspan=4>No files</td></tr>'}</table></div>"
     )
-    return render_page(body, uid=uid, title=f"{APP_NAME} - Dashboard")
+    return render_page(body, uid=uid)
 
 
 @app.route("/plans")
@@ -572,17 +420,8 @@ def plans_page():
     cards = ""
     for p in plans:
         usdt, _ = parse_price_to_usdt(p["price"])
-        cards += (
-            f'<div class="card"><h3>{p["name"]}</h3><div class="stat-val">{p["price"]}</div>'
-            f'<p class="muted" style="margin:6px 0 12px;">Binance Pay: <b>{usdt} USDT</b> • {p["duration"]} Days</p>'
-            f'<p class="muted" style="margin-bottom:14px;">File Limit: <b>{p["file_limit"]}</b><br>{p["description"] or ""}</p>'
-            f'<a href="{url_for("buy_plan", plan_id=p["plan_id"])}" class="btn btn-success">Buy Now (Auto Verify)</a></div>'
-        )
-    return render_page(
-        f"<h2 style='margin-bottom:16px;'>Hosting Plans</h2><div class='grid'>{cards or '<p class=muted>No plans yet.</p>'}</div>",
-        uid=uid,
-        title="Plans",
-    )
+        cards += f"<div class='card'><h3>{p['name']}</h3><p>{p['price']} (~{usdt} USDT) • {p['duration']}d • Limit {p['file_limit']}</p><a class='btn btn-ok' href='{url_for('buy_plan', plan_id=p['plan_id'])}'>Buy</a></div>"
+    return render_page(cards or "<div class='card'>No plans</div>", uid=uid, title="Plans")
 
 
 @app.route("/buy/<int:plan_id>", methods=["GET", "POST"])
@@ -592,75 +431,33 @@ def buy_plan(plan_id):
     plan = conn.execute("SELECT * FROM plans WHERE plan_id=?", (plan_id,)).fetchone()
     if not plan:
         conn.close()
-        flash("Plan not found.", "danger")
         return redirect(url_for("plans_page"))
-
-    usdt_price, formatted_price = parse_price_to_usdt(plan["price"])
-    pending = conn.execute(
-        "SELECT paid_amount FROM pending_payments WHERE user_id=? AND plan_id=?",
-        (uid, plan_id),
-    ).fetchone()
-    already_paid = float(pending["paid_amount"]) if pending else 0.0
-    due_amount = max(0.0, round(usdt_price - already_paid, 2))
-
+    usdt_price, fmt_price = parse_price_to_usdt(plan["price"])
     if request.method == "POST":
         tx_id = request.form.get("tx_id", "").strip()
-        if not tx_id:
-            flash("Please enter your Binance Pay Order / Transaction ID.", "warning")
-        else:
+        if tx_id:
             used = conn.execute("SELECT tx_id FROM used_txids WHERE tx_id=?", (tx_id,)).fetchone()
             if used:
-                flash("এই Order/Transaction ID ইতিপূর্বেই ব্যবহার করা হয়েছে!", "danger")
+                flash("TxID already used.")
             else:
-                is_valid, paid_new, msg_or_amt = check_binance_payment(tx_id)
-                if is_valid:
+                ok, amt, info = check_binance_payment(tx_id)
+                if ok and amt >= usdt_price:
                     with DB_LOCK:
-                        conn.execute(
-                            "INSERT INTO used_txids (tx_id, user_id, amount, used_at) VALUES (?, ?, ?, ?)",
-                            (tx_id, uid, paid_new, datetime.now().isoformat()),
-                        )
-                        total_paid = round(already_paid + paid_new, 2)
-                        if total_paid < usdt_price:
-                            rem = round(usdt_price - total_paid, 2)
-                            conn.execute(
-                                "INSERT OR REPLACE INTO pending_payments (user_id, plan_id, paid_amount) VALUES (?, ?, ?)",
-                                (uid, plan_id, total_paid),
-                            )
-                            conn.commit()
-                            flash(f"Partial Payment Received ({paid_new} USDT). বাকি {rem} USDT পাঠিয়ে নতুন TxID দিন।", "warning")
-                            already_paid = total_paid
-                            due_amount = rem
-                        else:
-                            conn.execute("DELETE FROM pending_payments WHERE user_id=? AND plan_id=?", (uid, plan_id))
-                            expiry = datetime.now() + timedelta(days=int(plan["duration"]))
-                            conn.execute(
-                                "INSERT OR REPLACE INTO subscriptions (user_id, plan_name, file_limit, expiry) VALUES (?, ?, ?, ?)",
-                                (uid, plan["name"], int(plan["file_limit"]), expiry.isoformat()),
-                            )
-                            conn.commit()
-                            conn.close()
-                            flash(f"পেমেন্ট ভেরিফাইড! আপনার '{plan['name']}' প্যাকেজটি {plan['duration']} দিনের জন্য একটিভ হয়েছে।", "success")
-                            return redirect(url_for("dashboard"))
-                else:
-                    flash(f"ভেরিফিকেশন ব্যর্থ: {msg_or_amt}", "danger")
-
+                        conn.execute("INSERT INTO used_txids VALUES (?,?,?,?)", (tx_id, uid, amt, datetime.now().isoformat()))
+                        exp = (datetime.now() + timedelta(days=int(plan["duration"]))).isoformat()
+                        conn.execute("INSERT OR REPLACE INTO subscriptions VALUES (?,?,?,?)", (uid, plan["name"], int(plan["file_limit"]), exp))
+                        conn.commit()
+                    conn.close()
+                    flash("Package activated!")
+                    return redirect(url_for("dashboard"))
+                flash(f"Verify failed: {info}")
     conn.close()
     body = (
-        f'<div class="card auth-box" style="max-width:540px;">'
-        f'<h2>Binance Pay Auto Verification</h2>'
-        f'<p class="muted">Your ID: <b>{uid}</b> | Plan: <b>{plan["name"]}</b> ({plan["duration"]} Days)</p>'
-        f'<p style="margin:10px 0;">Total Price: <b>{formatted_price}</b></p>'
-        f'<p style="margin-bottom:14px;">Already Paid: <b>{already_paid} USDT</b> | Due: <b style="color:#fbbf24;">{due_amount} USDT</b></p>'
-        f'<div style="background:#0d1428; padding:14px; border-radius:10px; border:1px solid #263357; margin-bottom:16px;">'
-        f'<p class="muted">1. Binance App -> Pay -> Send এ যান</p>'
-        f'<p class="muted">2. ঠিক <b>{due_amount} USDT</b> নিচের Pay ID-তে পাঠান:</p>'
-        f'<p style="font-size:1.2rem; margin:8px 0; color:#4f8cff;"><b>Pay ID: {BINANCE_PAY_ID}</b></p>'
-        f'<p class="muted">3. প্রাপ্ত Order ID / Transaction ID নিচে সাবমিট করুন।</p></div>'
-        f'<form method="POST"><label>Binance Order ID / Transaction ID</label>'
-        f'<input type="text" name="tx_id" required placeholder="e.g. P_A1B2C3D4E5">'
-        f'<button type="submit" class="btn btn-success" style="width:100%;">Verify & Activate Package</button></form></div>'
+        f"<div class='card'><h3>{plan['name']} - {fmt_price}</h3><p>Pay ID: <b>{BINANCE_PAY_ID}</b></p>"
+        f"<form method='POST'><input type='text' name='tx_id' placeholder='Binance Order ID' required>"
+        f"<button class='btn btn-ok' type='submit'>Verify</button></form></div>"
     )
-    return render_page(body, uid=uid, title="Buy Plan")
+    return render_page(body, uid=uid, title="Buy")
 
 
 @app.route("/upload", methods=["POST"])
@@ -668,47 +465,35 @@ def upload_file():
     uid = get_current_user_id()
     sub = get_user_subscription(uid)
     if not sub:
-        flash("ফাইল আপলোড করতে প্রথমে একটি প্ল্যান কিনুন।", "danger")
+        flash("Buy a plan first.")
         return redirect(url_for("plans_page"))
-
     f = request.files.get("file")
     if not f or not f.filename:
-        flash("No file selected.", "warning")
         return redirect(url_for("dashboard"))
-
     fname = safe_filename(f.filename)
     ext = os.path.splitext(fname)[1].lower()
     if ext not in [".py", ".js", ".txt"]:
-        flash("Only .py, .js, and requirements.txt files are allowed.", "danger")
+        flash("Invalid file type.")
         return redirect(url_for("dashboard"))
-
     content = f.read()
     ok, reason = is_safe_upload(content, fname)
     if not ok:
-        flash(f"Security Alert: {reason}", "danger")
+        flash(reason)
         return redirect(url_for("dashboard"))
-
     with DB_LOCK:
         conn = get_db()
-        existing = conn.execute("SELECT file_name FROM user_files WHERE user_id=? AND file_name=?", (uid, fname)).fetchone()
-        count = conn.execute("SELECT COUNT(*) FROM user_files WHERE user_id=?", (uid,)).fetchone()[0]
-        if not existing and count >= sub["file_limit"]:
+        cnt = conn.execute("SELECT COUNT(*) FROM user_files WHERE user_id=?", (uid,)).fetchone()[0]
+        if cnt >= sub["file_limit"]:
             conn.close()
-            flash(f"File limit ({sub['file_limit']}) reached for your current plan.", "danger")
+            flash("File limit reached.")
             return redirect(url_for("dashboard"))
-
-        folder = get_user_folder(uid)
-        with open(os.path.join(folder, fname), "wb") as out:
+        with open(os.path.join(get_user_folder(uid), fname), "wb") as out:
             out.write(content)
-
         ftype = "py" if ext == ".py" else ("js" if ext == ".js" else "txt")
-        conn.execute(
-            "INSERT OR REPLACE INTO user_files (user_id, file_name, file_type, uploaded_at) VALUES (?, ?, ?, ?)",
-            (uid, fname, ftype, datetime.now().isoformat()),
-        )
+        conn.execute("INSERT OR REPLACE INTO user_files VALUES (?,?,?,?)", (uid, fname, ftype, datetime.now().isoformat()))
         conn.commit()
         conn.close()
-    flash(f"Uploaded '{fname}' successfully!", "success")
+    flash("Uploaded.")
     return redirect(url_for("dashboard"))
 
 
@@ -716,40 +501,26 @@ def upload_file():
 def start_file(file_name):
     uid = get_current_user_id()
     fname = safe_filename(file_name)
-    ext = os.path.splitext(fname)[1].lower()
-    ftype = "js" if ext == ".js" else "py"
+    ftype = "js" if fname.endswith(".js") else "py"
     ok, msg = start_bot_process(uid, fname, ftype)
-    flash(msg, "success" if ok else "danger")
+    flash(msg)
     return redirect(url_for("dashboard"))
 
 
 @app.route("/stop/<path:file_name>")
 def stop_file(file_name):
-    fname = safe_filename(file_name)
-    stop_bot_process(get_current_user_id(), fname)
-    flash(f"Stopped '{fname}'.", "warning")
+    stop_bot_process(get_current_user_id(), safe_filename(file_name))
+    flash("Stopped.")
     return redirect(url_for("dashboard"))
 
 
 @app.route("/install/<path:file_name>")
 def install_req(file_name):
     uid = get_current_user_id()
-    fname = safe_filename(file_name)
-    req_path = os.path.join(get_user_folder(uid), fname)
-    if not os.path.exists(req_path):
-        flash("requirements.txt not found.", "danger")
-        return redirect(url_for("dashboard"))
-    try:
-        res = subprocess.run(
-            [sys.executable, "-m", "pip", "install", "-r", req_path],
-            capture_output=True, text=True, timeout=120,
-        )
-        if res.returncode == 0:
-            flash(f"Packages from '{fname}' installed successfully!", "success")
-        else:
-            flash(f"pip install error: {res.stderr[:250]}", "danger")
-    except Exception as e:
-        flash(f"Error: {str(e)}", "danger")
+    req_path = os.path.join(get_user_folder(uid), safe_filename(file_name))
+    if os.path.exists(req_path):
+        res = subprocess.run([sys.executable, "-m", "pip", "install", "-r", req_path], capture_output=True, text=True, timeout=120)
+        flash("Installed." if res.returncode == 0 else res.stderr[:200])
     return redirect(url_for("dashboard"))
 
 
@@ -757,17 +528,9 @@ def install_req(file_name):
 def view_logs(file_name):
     uid = get_current_user_id()
     fname = safe_filename(file_name)
-    log_path = os.path.join(get_user_folder(uid), f"{os.path.splitext(fname)[0]}.log")
-    logs = "No logs yet."
-    if os.path.exists(log_path):
-        with open(log_path, "r", encoding="utf-8", errors="ignore") as f:
-            logs = f.read()[-5000:] or "Log file is empty."
-    body = (
-        f'<div class="card"><div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:12px;">'
-        f'<h3>Logs: {fname}</h3><a href="{url_for("dashboard")}" class="btn btn-sm">Back to Dashboard</a></div>'
-        f'<pre>{logs}</pre></div>'
-    )
-    return render_page(body, uid=uid, title=f"Logs - {fname}")
+    p = os.path.join(get_user_folder(uid), f"{os.path.splitext(fname)[0]}.log")
+    txt = open(p, "r", encoding="utf-8", errors="ignore").read()[-4000:] if os.path.exists(p) else "No logs."
+    return render_page(f"<div class='card'><pre>{txt}</pre></div>", uid=uid, title="Logs")
 
 
 @app.route("/delete/<path:file_name>")
@@ -775,33 +538,25 @@ def delete_file(file_name):
     uid = get_current_user_id()
     fname = safe_filename(file_name)
     stop_bot_process(uid, fname)
-    fpath = os.path.join(get_user_folder(uid), fname)
-    if os.path.exists(fpath):
-        os.remove(fpath)
+    p = os.path.join(get_user_folder(uid), fname)
+    if os.path.exists(p):
+        os.remove(p)
     with DB_LOCK:
         conn = get_db()
         conn.execute("DELETE FROM user_files WHERE user_id=? AND file_name=?", (uid, fname))
         conn.commit()
         conn.close()
-    flash(f"Deleted '{fname}'.", "warning")
     return redirect(url_for("dashboard"))
 
 
-# ======================== ADMIN PANEL (PASSWORD ONLY) ========================
 @app.route("/admin/login", methods=["GET", "POST"])
 def admin_login():
     if request.method == "POST":
         if request.form.get("password") == ADMIN_PASSWORD:
             session["is_admin"] = True
             return redirect(url_for("admin_panel"))
-        flash("Wrong admin password!", "danger")
-    body = (
-        '<div class="card auth-box"><h2>Admin Access</h2>'
-        '<form method="POST"><label>Admin Password</label>'
-        '<input type="password" name="password" required placeholder="Enter admin password">'
-        '<button type="submit" class="btn" style="width:100%;">Open Admin Panel</button></form></div>'
-    )
-    return render_page(body, title="Admin Login")
+        flash("Wrong password.")
+    return render_page("<div class='card'><form method='POST'><input type='password' name='password' required><button class='btn' type='submit'>Login</button></form></div>", title="Admin Login")
 
 
 @app.route("/admin/logout")
@@ -814,95 +569,33 @@ def admin_logout():
 @admin_required
 def admin_panel():
     conn = get_db()
-    users = conn.execute("SELECT user_id, created_at FROM users ORDER BY created_at DESC").fetchall()
-    plans = conn.execute("SELECT * FROM plans ORDER BY plan_id DESC").fetchall()
-    subs = conn.execute("SELECT * FROM subscriptions").fetchall()
-    total_files = conn.execute("SELECT COUNT(*) FROM user_files").fetchone()[0]
+    users = conn.execute("SELECT user_id FROM users").fetchall()
+    plans = conn.execute("SELECT * FROM plans").fetchall()
     conn.close()
-
-    sub_map = {s["user_id"]: s for s in subs}
-    active_subs_count = 0
-    for s in subs:
-        try:
-            if datetime.fromisoformat(s["expiry"]) > datetime.now():
-                active_subs_count += 1
-        except Exception:
-            pass
-
-    plan_rows = ""
-    for p in plans:
-        plan_rows += (
-            f'<tr><td>{p["plan_id"]}</td><td><b>{p["name"]}</b></td><td>{p["file_limit"]}</td>'
-            f'<td>{p["price"]}</td><td>{p["duration"]} Days</td>'
-            f'<td><a href="{url_for("admin_delete_plan", plan_id=p["plan_id"])}" class="btn btn-danger btn-sm">Delete</a></td></tr>'
-        )
-
-    user_rows = ""
-    for u in users:
-        s = sub_map.get(u["user_id"])
-        sub_txt = '<span class="muted">None</span>'
-        if s:
-            try:
-                exp = datetime.fromisoformat(s["expiry"])
-                if exp > datetime.now():
-                    sub_txt = f'<span class="badge badge-ok">{s["plan_name"]} ({(exp-datetime.now()).days}d)</span>'
-                else:
-                    sub_txt = '<span class="badge badge-err">Expired</span>'
-            except Exception:
-                pass
-        user_rows += (
-            f'<tr><td><b>{u["user_id"]}</b></td><td>{sub_txt}</td>'
-            f'<td><a href="{url_for("admin_remove_sub", user_id=u["user_id"])}" class="btn btn-danger btn-sm">Remove Sub</a></td></tr>'
-        )
-
+    p_rows = "".join(f"<tr><td>{p['plan_id']}</td><td>{p['name']}</td><td>{p['price']}</td><td><a href='{url_for('admin_delete_plan', plan_id=p['plan_id'])}'>Del</a></td></tr>" for p in plans)
+    u_rows = "".join(f"<tr><td>{u['user_id']}</td><td><a href='{url_for('admin_remove_sub', user_id=u['user_id'])}'>Remove Sub</a></td></tr>" for u in users)
     body = (
-        f'<div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:16px;">'
-        f'<h2>Admin Control Panel</h2><a href="{url_for("admin_logout")}" class="btn btn-danger btn-sm">Lock Admin</a></div>'
-        f'<div class="grid">'
-        f'<div class="card"><div class="muted">Total Visitors / Users</div><div class="stat-val">{len(users)}</div></div>'
-        f'<div class="card"><div class="muted">Active Subscriptions</div><div class="stat-val">{active_subs_count}</div></div>'
-        f'<div class="card"><div class="muted">Total Hosted Files</div><div class="stat-val">{total_files}</div></div>'
-        f'<div class="card"><div class="muted">Running Bots</div><div class="stat-val">{len(bot_scripts)}</div></div></div>'
-        f'<div class="grid">'
-        f'<div class="card"><h3>Add New Plan</h3><form method="POST" action="{url_for("admin_add_plan")}">'
-        f'<label>Plan Name</label><input type="text" name="name" required placeholder="e.g. Premium">'
-        f'<label>File Limit</label><input type="number" name="file_limit" required value="5">'
-        f'<label>Price (e.g. 500 BDT or 5 USDT)</label><input type="text" name="price" required placeholder="500 BDT">'
-        f'<label>Duration (Days)</label><input type="number" name="duration" required value="30">'
-        f'<label>Description</label><input type="text" name="description" placeholder="Short feature summary">'
-        f'<button type="submit" class="btn btn-success">Add Plan</button></form></div>'
-        f'<div class="card"><h3>Add / Update User Subscription</h3><form method="POST" action="{url_for("admin_add_sub")}">'
-        f'<label>User ID (e.g. U1A2B3C4D)</label><input type="text" name="user_id" required placeholder="U1A2B3C4D">'
-        f'<label>Plan Name</label><input type="text" name="plan_name" required placeholder="e.g. VIP">'
-        f'<label>File Limit</label><input type="number" name="file_limit" required value="10">'
-        f'<label>Days</label><input type="number" name="days" required value="30">'
-        f'<button type="submit" class="btn">Activate Subscription</button></form></div></div>'
-        f'<div class="card"><h3>Manage Plans</h3><table><thead><tr>'
-        f'<th>ID</th><th>Name</th><th>Limit</th><th>Price</th><th>Duration</th><th>Action</th></tr></thead><tbody>'
-        f'{plan_rows or "<tr><td colspan=6 class=muted>No plans.</td></tr>"}</tbody></table></div>'
-        f'<div class="card"><h3>Users</h3><table><thead><tr>'
-        f'<th>User ID</th><th>Subscription</th><th>Action</th></tr></thead><tbody>{user_rows}</tbody></table></div>'
+        f"<div class='card'><h3>Add Plan</h3><form method='POST' action='{url_for('admin_add_plan')}'>"
+        f"<input name='name' placeholder='Name' required><input name='file_limit' type='number' value='5' required>"
+        f"<input name='price' placeholder='500 BDT' required><input name='duration' type='number' value='30' required>"
+        f"<button class='btn btn-ok' type='submit'>Add</button></form></div>"
+        f"<div class='card'><h3>Plans</h3><table>{p_rows}</table></div>"
+        f"<div class='card'><h3>Users</h3><table>{u_rows}</table></div>"
     )
-    return render_page(body, title="Admin Panel")
+    return render_page(body, title="Admin")
 
 
 @app.route("/admin/add_plan", methods=["POST"])
 @admin_required
 def admin_add_plan():
-    name = request.form.get("name", "").strip()
-    limit = int(request.form.get("file_limit", 5))
-    price = request.form.get("price", "5 USDT").strip()
-    duration = int(request.form.get("duration", 30))
-    desc = request.form.get("description", "").strip()
     with DB_LOCK:
         conn = get_db()
         conn.execute(
-            "INSERT INTO plans (name, file_limit, price, duration, description) VALUES (?, ?, ?, ?, ?)",
-            (name, limit, price, duration, desc),
+            "INSERT INTO plans (name, file_limit, price, duration, description) VALUES (?,?,?,?,?)",
+            (request.form["name"], int(request.form["file_limit"]), request.form["price"], int(request.form["duration"]), ""),
         )
         conn.commit()
         conn.close()
-    flash(f"Plan '{name}' added!", "success")
     return redirect(url_for("admin_panel"))
 
 
@@ -914,28 +607,6 @@ def admin_delete_plan(plan_id):
         conn.execute("DELETE FROM plans WHERE plan_id=?", (plan_id,))
         conn.commit()
         conn.close()
-    flash("Plan deleted.", "warning")
-    return redirect(url_for("admin_panel"))
-
-
-@app.route("/admin/add_sub", methods=["POST"])
-@admin_required
-def admin_add_sub():
-    uid = request.form.get("user_id", "").strip()
-    pname = request.form.get("plan_name", "VIP").strip()
-    flimit = int(request.form.get("file_limit", 5))
-    days = int(request.form.get("days", 30))
-    expiry = datetime.now() + timedelta(days=days)
-    with DB_LOCK:
-        conn = get_db()
-        conn.execute("INSERT OR IGNORE INTO users (user_id, created_at) VALUES (?, ?)", (uid, datetime.now().isoformat()))
-        conn.execute(
-            "INSERT OR REPLACE INTO subscriptions (user_id, plan_name, file_limit, expiry) VALUES (?, ?, ?, ?)",
-            (uid, pname, flimit, expiry.isoformat()),
-        )
-        conn.commit()
-        conn.close()
-    flash(f"Subscription '{pname}' activated for {uid} ({days} days).", "success")
     return redirect(url_for("admin_panel"))
 
 
@@ -947,23 +618,10 @@ def admin_remove_sub(user_id):
         conn.execute("DELETE FROM subscriptions WHERE user_id=?", (user_id,))
         conn.commit()
         conn.close()
-    flash(f"Removed subscription for {user_id}.", "warning")
     return redirect(url_for("admin_panel"))
 
 
-# ======================== CLEANUP & RUN ========================
-def cleanup():
-    for key in list(bot_scripts.keys()):
-        try:
-            uid, fname = key.split("_", 1)
-            stop_bot_process(uid, fname)
-        except Exception:
-            pass
-
-
-atexit.register(cleanup)
+atexit.register(lambda: [stop_bot_process(*k.split("_", 1)) for k in list(bot_scripts.keys())])
 
 if __name__ == "__main__":
-    init_db()
-    print(f"Starting {APP_NAME} on http://0.0.0.0:{PORT}")
     app.run(host="0.0.0.0", port=PORT, debug=False)
