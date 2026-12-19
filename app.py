@@ -1,13 +1,7 @@
 # -*- coding: utf-8 -*-
 """
 STC Bot Host - Render + GitHub Ready Web Hosting Platform (Single File)
-Fixes for Gunicorn + Render:
-- Safe DB init under DB_LOCK (works with gunicorn workers)
-- Health check endpoint (/health)
-- No-login browser User ID (cookie + session)
-- Admin panel login (/admin/login) with ADMIN_PASSWORD
-- Binance Pay auto verification (partial payment + duplicate TxID protection)
-- Upload .py, .js, requirements.txt + Start/Stop/Logs/Delete
+Fixed: JavaScript popup moved outside Python f-string so SyntaxError never happens.
 """
 
 import atexit
@@ -71,9 +65,8 @@ app.secret_key = SECRET_KEY
 
 DB_LOCK = threading.Lock()
 _DB_INITIALIZED = False
-bot_scripts = {}  # key: f"{user_id}_{file_name}" -> {process, log_file, start_time, ...}
+bot_scripts = {}
 
-# Malware / Security Signatures
 MALWARE_SIGNATURES = [b"MZ", b"\x7fELF", b"\xfe\xed\xfa", b"\xce\xfa\xed\xfe"]
 SUSPICIOUS_EXTENSIONS = [
     ".exe", ".dll", ".bat", ".cmd", ".scr", ".com", ".msi", ".apk", ".jar", ".bin", ".iso"
@@ -419,7 +412,6 @@ BASE_STYLE = """
   .flash-warning { background: rgba(245,158,11,.18); border: 1px solid #f59e0b; color: #fde68a; }
   pre { background: #070b16; border: 1px solid var(--border); border-radius: 10px; padding: 14px; overflow-x: auto; font-size: .84rem; color: #cbd5e1; max-height: 460px; }
   .auth-box { max-width: 460px; margin: 36px auto; }
-
   .tg-modal-backdrop {
     position: fixed; inset: 0; background: rgba(3, 7, 18, 0.78);
     display: none; align-items: center; justify-content: center; z-index: 9999; padding: 16px;
@@ -436,57 +428,25 @@ BASE_STYLE = """
 </style>
 """
 
-
-def render_page(body_html, uid=None, title=APP_NAME):
-    uid_badge = f'<span class="badge badge-warn">ID: {uid}</span>' if uid else ""
-    nav_links = f"""
-      <a href="{url_for('dashboard')}">Dashboard</a>
-      <a href="{url_for('plans_page')}">Plans</a>
-      <a href="{url_for('admin_panel')}">Admin</a>
-      {uid_badge}
-    """
-    template = f"""<!DOCTYPE html>
-<html lang="en">
-<head>
-  <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>{title}</title>
-  {BASE_STYLE}
-</head>
-<body>
-  <div class="nav">
-    <a href="{url_for('dashboard')}" class="brand">🚀 <span>STC</span> BOT HOST</a>
-    <div class="nav-links">{nav_links}</div>
-  </div>
-  <div class="container">
-    {{% with messages = get_flashed_messages(with_categories=true) %}}
-      {{% if messages %}}
-        {{% for category, msg in messages %}}
-          <div class="flash flash-{{{{ category }}}}">{{{{ msg }}}}</div>
-        {{% endfor %}}
-      {{% endif %}}
-    {{% endwith %}}
-    {body_html}
-  </div>
-
+POPUP_BLOCK = """
   <div id="tgJoinModal" class="tg-modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="tgModalTitle">
     <div class="tg-modal">
-      <h3 id="tgModalTitle">📢 Join Our Telegram Channel</h3>
+      <h3 id="tgModalTitle">Join Our Telegram Channel</h3>
       <p>নতুন আপডেট, সাপোর্ট এবং অফার পেতে আমাদের অফিশিয়াল Telegram চ্যানেলে জয়েন করুন।</p>
       <div class="tg-modal-actions">
-        <a href="{UPDATE_CHANNEL}" target="_blank" rel="noopener noreferrer" class="btn btn-success" onclick="dismissTgModal()">Join Telegram Channel</a>
+        <a href="{{ UPDATE_CHANNEL }}" target="_blank" rel="noopener noreferrer" class="btn btn-success" onclick="dismissTgModal()">Join Telegram Channel</a>
         <button type="button" class="btn btn-warning" onclick="dismissTgModal()">Continue to Website</button>
       </div>
     </div>
   </div>
   <script>
-    (function() {
+    (function () {
       var key = "stc_tg_popup_seen_v1";
       function showModal() {
         var el = document.getElementById("tgJoinModal");
         if (el) el.classList.add("show");
       }
-      window.dismissTgModal = function() {
+      window.dismissTgModal = function () {
         try { localStorage.setItem(key, "1"); } catch (e) {}
         var el = document.getElementById("tgJoinModal");
         if (el) el.classList.remove("show");
@@ -500,9 +460,30 @@ def render_page(body_html, uid=None, title=APP_NAME):
       }
     })();
   </script>
+"""
 
-</body>
-</html>"""
+
+def render_page(body_html, uid=None, title=APP_NAME):
+    uid_badge = f'<span class="badge badge-warn">ID: {uid}</span>' if uid else ""
+    nav_links = (
+        f'<a href="{url_for("dashboard")}">Dashboard</a>'
+        f'<a href="{url_for("plans_page")}">Plans</a>'
+        f'<a href="{url_for("admin_panel")}">Admin</a>'
+        f'{uid_badge}'
+    )
+    template = (
+        "<!DOCTYPE html><html lang='en'><head><meta charset='UTF-8'>"
+        "<meta name='viewport' content='width=device-width, initial-scale=1.0'>"
+        f"<title>{title}</title>{BASE_STYLE}</head><body>"
+        f"<div class='nav'><a href='{url_for('dashboard')}' class='brand'>STC <span>BOT HOST</span></a>"
+        f"<div class='nav-links'>{nav_links}</div></div>"
+        "<div class='container'>"
+        "{% with messages = get_flashed_messages(with_categories=true) %}"
+        "{% if messages %}{% for category, msg in messages %}"
+        "<div class='flash flash-{{ category }}'>{{ msg }}</div>"
+        "{% endfor %}{% endif %}{% endwith %}"
+        f"{body_html}</div>{POPUP_BLOCK}</body></html>"
+    )
     html = render_template_string(template, UPDATE_CHANNEL=UPDATE_CHANNEL)
     resp = make_response(html)
     if uid:
@@ -538,9 +519,10 @@ def dashboard():
         fn, ft = f["file_name"], f["file_type"]
         if ft == "txt":
             status = '<span class="badge badge-warn">Config</span>'
-            actions = f"""
-            <a href="{url_for('install_req', file_name=fn)}" class="btn btn-warning btn-sm">Install pip</a>
-            <a href="{url_for('delete_file', file_name=fn)}" class="btn btn-danger btn-sm">Delete</a>"""
+            actions = (
+                f'<a href="{url_for("install_req", file_name=fn)}" class="btn btn-warning btn-sm">Install pip</a> '
+                f'<a href="{url_for("delete_file", file_name=fn)}" class="btn btn-danger btn-sm">Delete</a>'
+            )
         else:
             running = is_bot_running(uid, fn)
             status = '<span class="badge badge-ok">Running</span>' if running else '<span class="badge badge-err">Stopped</span>'
@@ -549,53 +531,35 @@ def dashboard():
                 if running
                 else f'<a href="{url_for("start_file", file_name=fn)}" class="btn btn-success btn-sm">Start</a>'
             )
-            actions = f"""
-            {toggle_btn}
-            <a href="{url_for('view_logs', file_name=fn)}" class="btn btn-sm">Logs</a>
-            <a href="{url_for('delete_file', file_name=fn)}" class="btn btn-danger btn-sm">Delete</a>"""
+            actions = (
+                f'{toggle_btn} '
+                f'<a href="{url_for("view_logs", file_name=fn)}" class="btn btn-sm">Logs</a> '
+                f'<a href="{url_for("delete_file", file_name=fn)}" class="btn btn-danger btn-sm">Delete</a>'
+            )
         rows += f"<tr><td><b>{fn}</b></td><td>{ft.upper()}</td><td>{status}</td><td>{actions}</td></tr>"
 
-    body = f"""
-    <div class="grid">
-      <div class="card">
-        <div class="muted">Your Auto ID (No Login Needed)</div>
-        <div class="stat-val" style="font-size:1.4rem; color:#fbbf24;">{uid}</div>
-        <p class="muted" style="margin-top:4px;">এই আইডিটি আপনার ব্রাউজারে সেভ থাকে।</p>
-      </div>
-      <div class="card">
-        <div class="muted">Active Plan</div>
-        <div class="stat-val" style="font-size:1.3rem;">{plan_label}</div>
-        {'' if sub else f'<a href="{url_for("plans_page")}" class="btn btn-sm" style="margin-top:8px;">Buy a Plan</a>'}
-      </div>
-      <div class="card">
-        <div class="muted">Hosted Files</div>
-        <div class="stat-val">{len(files)} / {file_limit}</div>
-      </div>
-      <div class="card">
-        <div class="muted">Support</div>
-        <div style="margin-top:12px;">
-          <a href="{OWNER_CONTACT}" target="_blank" class="btn btn-sm">Owner</a>
-          <a href="{UPDATE_CHANNEL}" target="_blank" class="btn btn-warning btn-sm">Channel</a>
-        </div>
-      </div>
-    </div>
-
-    <div class="card">
-      <h3>🚀 Upload Bot File (.py / .js / requirements.txt)</h3>
-      <form method="POST" action="{url_for('upload_file')}" enctype="multipart/form-data">
-        <input type="file" name="file" accept=".py,.js,.txt" required>
-        <button type="submit" class="btn btn-success">Upload File</button>
-      </form>
-      <p class="muted" style="margin-top:6px;">Tip: <code>requirements.txt</code> আপলোড করে সরাসরি <b>Install pip</b> বাটনে ক্লিক করে প্যাকেজ ইনস্টল করতে পারবেন।</p>
-    </div>
-
-    <div class="card">
-      <h3>📁 Your Hosted Files</h3>
-      <table>
-        <thead><tr><th>File Name</th><th>Type</th><th>Status</th><th>Actions</th></tr></thead>
-        <tbody>{rows or '<tr><td colspan="4" class="muted">No files uploaded yet.</td></tr>'}</tbody>
-      </table>
-    </div>"""
+    buy_btn = "" if sub else f'<a href="{url_for("plans_page")}" class="btn btn-sm" style="margin-top:8px;">Buy a Plan</a>'
+    body = (
+        f'<div class="grid">'
+        f'<div class="card"><div class="muted">Your Auto ID (No Login Needed)</div>'
+        f'<div class="stat-val" style="font-size:1.4rem; color:#fbbf24;">{uid}</div>'
+        f'<p class="muted" style="margin-top:4px;">এই আইডিটি আপনার ব্রাউজারে সেভ থাকে।</p></div>'
+        f'<div class="card"><div class="muted">Active Plan</div>'
+        f'<div class="stat-val" style="font-size:1.3rem;">{plan_label}</div>{buy_btn}</div>'
+        f'<div class="card"><div class="muted">Hosted Files</div>'
+        f'<div class="stat-val">{len(files)} / {file_limit}</div></div>'
+        f'<div class="card"><div class="muted">Support</div><div style="margin-top:12px;">'
+        f'<a href="{OWNER_CONTACT}" target="_blank" class="btn btn-sm">Owner</a> '
+        f'<a href="{UPDATE_CHANNEL}" target="_blank" class="btn btn-warning btn-sm">Channel</a></div></div></div>'
+        f'<div class="card"><h3>Upload Bot File (.py / .js / requirements.txt)</h3>'
+        f'<form method="POST" action="{url_for("upload_file")}" enctype="multipart/form-data">'
+        f'<input type="file" name="file" accept=".py,.js,.txt" required>'
+        f'<button type="submit" class="btn btn-success">Upload File</button></form>'
+        f'<p class="muted" style="margin-top:6px;">Tip: <code>requirements.txt</code> আপলোড করে <b>Install pip</b> চাপুন।</p></div>'
+        f'<div class="card"><h3>Your Hosted Files</h3><table><thead><tr>'
+        f'<th>File Name</th><th>Type</th><th>Status</th><th>Actions</th></tr></thead><tbody>'
+        f'{rows or "<tr><td colspan=4 class=muted>No files uploaded yet.</td></tr>"}</tbody></table></div>'
+    )
     return render_page(body, uid=uid, title=f"{APP_NAME} - Dashboard")
 
 
@@ -607,17 +571,15 @@ def plans_page():
     conn.close()
     cards = ""
     for p in plans:
-        usdt, fmt = parse_price_to_usdt(p["price"])
-        cards += f"""
-        <div class="card">
-          <h3>📦 {p['name']}</h3>
-          <div class="stat-val">{p['price']}</div>
-          <p class="muted" style="margin:6px 0 12px;">Binance Pay: <b>{usdt} USDT</b> • {p['duration']} Days</p>
-          <p class="muted" style="margin-bottom:14px;">📁 File Limit: <b>{p['file_limit']}</b><br>{p['description'] or ''}</p>
-          <a href="{url_for('buy_plan', plan_id=p['plan_id'])}" class="btn btn-success">Buy Now (Auto Verify)</a>
-        </div>"""
+        usdt, _ = parse_price_to_usdt(p["price"])
+        cards += (
+            f'<div class="card"><h3>{p["name"]}</h3><div class="stat-val">{p["price"]}</div>'
+            f'<p class="muted" style="margin:6px 0 12px;">Binance Pay: <b>{usdt} USDT</b> • {p["duration"]} Days</p>'
+            f'<p class="muted" style="margin-bottom:14px;">File Limit: <b>{p["file_limit"]}</b><br>{p["description"] or ""}</p>'
+            f'<a href="{url_for("buy_plan", plan_id=p["plan_id"])}" class="btn btn-success">Buy Now (Auto Verify)</a></div>'
+        )
     return render_page(
-        f"<h2 style='margin-bottom:16px;'>💳 Hosting Plans</h2><div class='grid'>{cards or '<p class=muted>No plans yet.</p>'}</div>",
+        f"<h2 style='margin-bottom:16px;'>Hosting Plans</h2><div class='grid'>{cards or '<p class=muted>No plans yet.</p>'}</div>",
         uid=uid,
         title="Plans",
     )
@@ -677,30 +639,27 @@ def buy_plan(plan_id):
                             )
                             conn.commit()
                             conn.close()
-                            flash(f"🎉 পেমেন্ট ভেরিফাইড! আপনার '{plan['name']}' প্যাকেজটি {plan['duration']} দিনের জন্য একটিভ হয়েছে।", "success")
+                            flash(f"পেমেন্ট ভেরিফাইড! আপনার '{plan['name']}' প্যাকেজটি {plan['duration']} দিনের জন্য একটিভ হয়েছে।", "success")
                             return redirect(url_for("dashboard"))
                 else:
                     flash(f"ভেরিফিকেশন ব্যর্থ: {msg_or_amt}", "danger")
 
     conn.close()
-    body = f"""
-    <div class="card auth-box" style="max-width:540px;">
-      <h2>💛 Binance Pay Auto Verification</h2>
-      <p class="muted">Your ID: <b>{uid}</b> | Plan: <b>{plan['name']}</b> ({plan['duration']} Days)</p>
-      <p style="margin:10px 0;">Total Price: <b>{formatted_price}</b></p>
-      <p style="margin-bottom:14px;">Already Paid: <b>{already_paid} USDT</b> | Due: <b style="color:#fbbf24;">{due_amount} USDT</b></p>
-      <div style="background:#0d1428; padding:14px; border-radius:10px; border:1px solid #263357; margin-bottom:16px;">
-        <p class="muted">1. Binance App → Pay → Send এ যান</p>
-        <p class="muted">2. ঠিক <b>{due_amount} USDT</b> নিচের Pay ID-তে পাঠান:</p>
-        <p style="font-size:1.2rem; margin:8px 0; color:#4f8cff;"><b>Pay ID: {BINANCE_PAY_ID}</b></p>
-        <p class="muted">3. প্রাপ্ত Order ID / Transaction ID নিচে সাবমিট করুন।</p>
-      </div>
-      <form method="POST">
-        <label>Binance Order ID / Transaction ID</label>
-        <input type="text" name="tx_id" required placeholder="e.g. P_A1B2C3D4E5">
-        <button type="submit" class="btn btn-success" style="width:100%;">Verify & Activate Package</button>
-      </form>
-    </div>"""
+    body = (
+        f'<div class="card auth-box" style="max-width:540px;">'
+        f'<h2>Binance Pay Auto Verification</h2>'
+        f'<p class="muted">Your ID: <b>{uid}</b> | Plan: <b>{plan["name"]}</b> ({plan["duration"]} Days)</p>'
+        f'<p style="margin:10px 0;">Total Price: <b>{formatted_price}</b></p>'
+        f'<p style="margin-bottom:14px;">Already Paid: <b>{already_paid} USDT</b> | Due: <b style="color:#fbbf24;">{due_amount} USDT</b></p>'
+        f'<div style="background:#0d1428; padding:14px; border-radius:10px; border:1px solid #263357; margin-bottom:16px;">'
+        f'<p class="muted">1. Binance App -> Pay -> Send এ যান</p>'
+        f'<p class="muted">2. ঠিক <b>{due_amount} USDT</b> নিচের Pay ID-তে পাঠান:</p>'
+        f'<p style="font-size:1.2rem; margin:8px 0; color:#4f8cff;"><b>Pay ID: {BINANCE_PAY_ID}</b></p>'
+        f'<p class="muted">3. প্রাপ্ত Order ID / Transaction ID নিচে সাবমিট করুন।</p></div>'
+        f'<form method="POST"><label>Binance Order ID / Transaction ID</label>'
+        f'<input type="text" name="tx_id" required placeholder="e.g. P_A1B2C3D4E5">'
+        f'<button type="submit" class="btn btn-success" style="width:100%;">Verify & Activate Package</button></form></div>'
+    )
     return render_page(body, uid=uid, title="Buy Plan")
 
 
@@ -803,14 +762,11 @@ def view_logs(file_name):
     if os.path.exists(log_path):
         with open(log_path, "r", encoding="utf-8", errors="ignore") as f:
             logs = f.read()[-5000:] or "Log file is empty."
-    body = f"""
-    <div class="card">
-      <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:12px;">
-        <h3>📜 Logs: {fname}</h3>
-        <a href="{url_for('dashboard')}" class="btn btn-sm">Back to Dashboard</a>
-      </div>
-      <pre>{logs}</pre>
-    </div>"""
+    body = (
+        f'<div class="card"><div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:12px;">'
+        f'<h3>Logs: {fname}</h3><a href="{url_for("dashboard")}" class="btn btn-sm">Back to Dashboard</a></div>'
+        f'<pre>{logs}</pre></div>'
+    )
     return render_page(body, uid=uid, title=f"Logs - {fname}")
 
 
@@ -839,15 +795,12 @@ def admin_login():
             session["is_admin"] = True
             return redirect(url_for("admin_panel"))
         flash("Wrong admin password!", "danger")
-    body = """
-    <div class="card auth-box">
-      <h2>🛡️ Admin Access</h2>
-      <form method="POST">
-        <label>Admin Password</label>
-        <input type="password" name="password" required placeholder="Enter admin password">
-        <button type="submit" class="btn" style="width:100%;">Open Admin Panel</button>
-      </form>
-    </div>"""
+    body = (
+        '<div class="card auth-box"><h2>Admin Access</h2>'
+        '<form method="POST"><label>Admin Password</label>'
+        '<input type="password" name="password" required placeholder="Enter admin password">'
+        '<button type="submit" class="btn" style="width:100%;">Open Admin Panel</button></form></div>'
+    )
     return render_page(body, title="Admin Login")
 
 
@@ -878,12 +831,11 @@ def admin_panel():
 
     plan_rows = ""
     for p in plans:
-        plan_rows += f"""
-        <tr>
-          <td>{p['plan_id']}</td><td><b>{p['name']}</b></td><td>{p['file_limit']}</td>
-          <td>{p['price']}</td><td>{p['duration']} Days</td>
-          <td><a href="{url_for('admin_delete_plan', plan_id=p['plan_id'])}" class="btn btn-danger btn-sm">Delete</a></td>
-        </tr>"""
+        plan_rows += (
+            f'<tr><td>{p["plan_id"]}</td><td><b>{p["name"]}</b></td><td>{p["file_limit"]}</td>'
+            f'<td>{p["price"]}</td><td>{p["duration"]} Days</td>'
+            f'<td><a href="{url_for("admin_delete_plan", plan_id=p["plan_id"])}" class="btn btn-danger btn-sm">Delete</a></td></tr>'
+        )
 
     user_rows = ""
     for u in users:
@@ -898,73 +850,39 @@ def admin_panel():
                     sub_txt = '<span class="badge badge-err">Expired</span>'
             except Exception:
                 pass
-        user_rows += f"""
-        <tr>
-          <td><b>{u['user_id']}</b></td><td>{sub_txt}</td>
-          <td><a href="{url_for('admin_remove_sub', user_id=u['user_id'])}" class="btn btn-danger btn-sm">Remove Sub</a></td>
-        </tr>"""
+        user_rows += (
+            f'<tr><td><b>{u["user_id"]}</b></td><td>{sub_txt}</td>'
+            f'<td><a href="{url_for("admin_remove_sub", user_id=u["user_id"])}" class="btn btn-danger btn-sm">Remove Sub</a></td></tr>'
+        )
 
-    body = f"""
-    <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:16px;">
-      <h2>🛡️ Admin Control Panel</h2>
-      <a href="{url_for('admin_logout')}" class="btn btn-danger btn-sm">Lock Admin</a>
-    </div>
-    <div class="grid">
-      <div class="card"><div class="muted">Total Visitors / Users</div><div class="stat-val">{len(users)}</div></div>
-      <div class="card"><div class="muted">Active Subscriptions</div><div class="stat-val">{active_subs_count}</div></div>
-      <div class="card"><div class="muted">Total Hosted Files</div><div class="stat-val">{total_files}</div></div>
-      <div class="card"><div class="muted">Running Bots</div><div class="stat-val">{len(bot_scripts)}</div></div>
-    </div>
-
-    <div class="grid">
-      <div class="card">
-        <h3>➕ Add New Plan</h3>
-        <form method="POST" action="{url_for('admin_add_plan')}">
-          <label>Plan Name</label>
-          <input type="text" name="name" required placeholder="e.g. Premium">
-          <label>File Limit</label>
-          <input type="number" name="file_limit" required value="5">
-          <label>Price (e.g. '500 BDT' or '5 USDT')</label>
-          <input type="text" name="price" required placeholder="500 BDT">
-          <label>Duration (Days)</label>
-          <input type="number" name="duration" required value="30">
-          <label>Description</label>
-          <input type="text" name="description" placeholder="Short feature summary">
-          <button type="submit" class="btn btn-success">Add Plan</button>
-        </form>
-      </div>
-
-      <div class="card">
-        <h3>💎 Add / Update User Subscription</h3>
-        <form method="POST" action="{url_for('admin_add_sub')}">
-          <label>User ID (e.g. U1A2B3C4D)</label>
-          <input type="text" name="user_id" required placeholder="U1A2B3C4D">
-          <label>Plan Name</label>
-          <input type="text" name="plan_name" required placeholder="e.g. VIP">
-          <label>File Limit</label>
-          <input type="number" name="file_limit" required value="10">
-          <label>Days</label>
-          <input type="number" name="days" required value="30">
-          <button type="submit" class="btn">Activate Subscription</button>
-        </form>
-      </div>
-    </div>
-
-    <div class="card">
-      <h3>📦 Manage Plans</h3>
-      <table>
-        <thead><tr><th>ID</th><th>Name</th><th>Limit</th><th>Price</th><th>Duration</th><th>Action</th></tr></thead>
-        <tbody>{plan_rows or '<tr><td colspan="6" class="muted">No plans.</td></tr>'}</tbody>
-      </table>
-    </div>
-
-    <div class="card">
-      <h3>👥 Users</h3>
-      <table>
-        <thead><tr><th>User ID</th><th>Subscription</th><th>Action</th></tr></thead>
-        <tbody>{user_rows}</tbody>
-      </table>
-    </div>"""
+    body = (
+        f'<div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:16px;">'
+        f'<h2>Admin Control Panel</h2><a href="{url_for("admin_logout")}" class="btn btn-danger btn-sm">Lock Admin</a></div>'
+        f'<div class="grid">'
+        f'<div class="card"><div class="muted">Total Visitors / Users</div><div class="stat-val">{len(users)}</div></div>'
+        f'<div class="card"><div class="muted">Active Subscriptions</div><div class="stat-val">{active_subs_count}</div></div>'
+        f'<div class="card"><div class="muted">Total Hosted Files</div><div class="stat-val">{total_files}</div></div>'
+        f'<div class="card"><div class="muted">Running Bots</div><div class="stat-val">{len(bot_scripts)}</div></div></div>'
+        f'<div class="grid">'
+        f'<div class="card"><h3>Add New Plan</h3><form method="POST" action="{url_for("admin_add_plan")}">'
+        f'<label>Plan Name</label><input type="text" name="name" required placeholder="e.g. Premium">'
+        f'<label>File Limit</label><input type="number" name="file_limit" required value="5">'
+        f'<label>Price (e.g. 500 BDT or 5 USDT)</label><input type="text" name="price" required placeholder="500 BDT">'
+        f'<label>Duration (Days)</label><input type="number" name="duration" required value="30">'
+        f'<label>Description</label><input type="text" name="description" placeholder="Short feature summary">'
+        f'<button type="submit" class="btn btn-success">Add Plan</button></form></div>'
+        f'<div class="card"><h3>Add / Update User Subscription</h3><form method="POST" action="{url_for("admin_add_sub")}">'
+        f'<label>User ID (e.g. U1A2B3C4D)</label><input type="text" name="user_id" required placeholder="U1A2B3C4D">'
+        f'<label>Plan Name</label><input type="text" name="plan_name" required placeholder="e.g. VIP">'
+        f'<label>File Limit</label><input type="number" name="file_limit" required value="10">'
+        f'<label>Days</label><input type="number" name="days" required value="30">'
+        f'<button type="submit" class="btn">Activate Subscription</button></form></div></div>'
+        f'<div class="card"><h3>Manage Plans</h3><table><thead><tr>'
+        f'<th>ID</th><th>Name</th><th>Limit</th><th>Price</th><th>Duration</th><th>Action</th></tr></thead><tbody>'
+        f'{plan_rows or "<tr><td colspan=6 class=muted>No plans.</td></tr>"}</tbody></table></div>'
+        f'<div class="card"><h3>Users</h3><table><thead><tr>'
+        f'<th>User ID</th><th>Subscription</th><th>Action</th></tr></thead><tbody>{user_rows}</tbody></table></div>'
+    )
     return render_page(body, title="Admin Panel")
 
 
